@@ -96,6 +96,40 @@ class Simulation(unittest.TestCase):
     def test_location_not_question(self):
         self.assertEqual(answer("I left my bag in the breakfast area")["topics"], ["lost_property"])
 
+    def test_fire_door(self):
+        self.h.notices = [{"text": "Fire door on floor 3 is stuck. Nobody can stay above that floor."}]
+        self.h.rooms = {405: room(405, "family", "a"), 305: room(305, "family"),
+                        205: room(205, "family"), 401: room(401, "single")}
+        self.h.bookings = {"a": booking("family"), "b": booking("family", "two lowest floors",
+                                                                  arrival_time="17:00")}
+        act(self.h)
+        self.assertEqual(self.calls, [("assign", {"booking_id": "a", "room": 305})])
+        self.h.rooms[405]["occupied_by"] = None
+        self.h.rooms[305]["occupied_by"] = "a"
+        self.h.waiting["b"] = "17:00"
+        self.h.clock = "17:00"
+        self.h.last_report = 17
+        act(self.h)
+        self.assertEqual(self.calls[-1], ("assign", {"booking_id": "b", "room": 205}))
+
+    def test_accessibility_pressure(self):
+        self.h.rooms = {102: room(102, "single", "a"), 103: room(103), 201: room(201, "single")}
+        self.h.bookings = {"a": booking("single", status="in_house"),
+                           "b": booking("single", step_free=True, status="expected", arrival_time="13:00"),
+                           "c": booking("double", status="expected", arrival_time="15:00")}
+        self.h.closed.add("c")
+        act(self.h)
+        self.assertFalse(self.calls)
+        self.h.closed.clear()
+        act(self.h)
+        self.assertEqual(self.calls, [("assign", {"booking_id": "a", "room": 201})])
+
+    def test_indirect_messages(self):
+        self.assertEqual(answer("The refund from my last hotel arrived. Any availability?")["topics"], ["question"])
+        self.assertEqual(answer("Ask them to keep it down")["topics"], ["noise"])
+        self.assertEqual(set(answer("The ceiling light is dripping and flickering")["topics"]),
+                         {"safety", "room_problem"})
+
     def test_safety(self):
         self.assertTrue(answer("There are sparks from the socket")["escalate"])
         self.assertFalse(answer("Loud music next door")["escalate"])

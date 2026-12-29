@@ -18,15 +18,15 @@ Enter the hotel API key at the hidden prompt, or supply it through the HOTEL_KEY
 
 ## How decisions work
 
-- **State** — The initial booking report is paginated and may be stale. The worker reads all pages and then applies events in cursor order. The rooms endpoint supplies live occupancy and cleaning state.
-- **Rooms** — SciPy solves a minimum-cost assignment problem. Assigning a smaller room, using an occupied room or violating a floor restriction is more expensive than waiting. Future arrivals participate in planning but only guests who have arrived get checked in. A forecast never triggers a move.
+- **State** — The initial booking report is paginated and may be stale. The worker reads all pages, checks for missing bookings hourly and applies events in cursor order. Per-field timestamps prevent delayed booking events from undoing newer changes. The rooms endpoint supplies live occupancy and cleaning state.
+- **Rooms** — SciPy solves a minimum-cost assignment problem. Assigning a smaller room, using an occupied room or violating a floor restriction is more expensive than waiting. Future arrivals participate in planning but only guests who have arrived get checked in. An accessibility exception can free a first-floor single when an imminent step-free arrival would otherwise displace a larger party.
 - **Housekeeping** — The controller counts busy cleaners and schedules vacant dirty rooms oldest first. Larger rooms win ties. Repair requests wait for the single technician.
 - **Guest care** — Local phrase rules can select multiple topics. Safety and refund requests go to the manager. The worker cannot approve refunds. No guest messages go to an external AI service.
-- **Incidents** — Watch the terminal for NOTICE. An operator can update the incident policy in policy.py during the day. The worker reloads the file on the next cycle without dropping its event cursor.
+- **Incidents** — Watch the terminal for NOTICE. The policy handles timed room inspections and fire-door floor closures. An operator can update the incident policy in policy.py during the day. The worker reloads the file on the next cycle without dropping its event cursor.
 
 ## Operational limits
 
-The HTTP client spaces request starts by at least 280 milliseconds and backs off after errors. A failed request can leave a write outcome uncertain. Live occupancy and cleaning checks help reconcile room actions. State is held in memory for a single run. A production version would persist action IDs and reconcile uncertain writes before retrying. The text rules are English-language heuristics and can miss indirect requests. Forecasts depend on reported departures and cannot guarantee future capacity.
+The HTTP client spaces request starts by at least 280 milliseconds and backs off after errors. A failed request can leave a write outcome uncertain. Live occupancy and cleaning checks help reconcile room actions. State is held in memory for a single run. A production version would persist action IDs and reconcile uncertain writes before retrying. The text rules are primarily English-language heuristics and can miss indirect requests. Forecasts depend on reported departures and cannot guarantee future capacity.
 
 ## Optional review
 

@@ -25,13 +25,13 @@ def requirements(row):
     floors = {1, 2, 3, 4}
     if re.search(r"family room|three of us|extra beds|both (kids|children)|two (kids|children)", c):
         size = 3
-    elif re.search(r"bigger bed|larger bed|double|two beds|twin beds|joining|two of us|for two|extra bed|partner.*coming", c):
+    elif re.search(r"bigger bed|larger bed|double|two beds|twin beds|joining|two of us|for two|extra bed|partner.*coming|my partner got|partner.*too", c):
         size = max(size, 2)
     if row.get("step_free") or re.search(r"wheelchair|stairs|ground floor|step.free|mobility|crutches|can't climb|cannot climb|walking frame|bad knee", c):
         floors = {1}
-    elif re.search(r"heights|low floor|lower floor|above (the )?(2|second)|higher than (the )?(2|second)", c):
+    elif re.search(r"heights|two lowest|bottom half|low floor|lower floor|above (the )?(2|second)|higher than (the )?(2|second)", c):
         floors = {1, 2}
-    elif re.search(r"floor 3 or higher|third floor or higher|street noise|high floor|higher floor|upper floor|up high", c):
+    elif re.search(r"top half|floor 3 or higher|third floor or higher|street noise|high floor|higher floor|upper floor|up high", c):
         floors = {3, 4}
     else:
         for i, label in enumerate(["first|1st", "second|2nd", "third|3rd", "fourth|4th|top"], 1):
@@ -84,19 +84,22 @@ def plan(h, pending, blocked):
 
 
 RULES = {
-    "safety": (r"humo|fuego|peligro|chispa|rauch|feuer|fumée|incendie|电火|冒烟|危险|danger|unsafe|hurt|injur|spark|smoke|burning|fire\b|gas|shock|slip|bleed|threat|emergency|exposed wire|break.in|won.t lock", "Please move away from the hazard and contact emergency services if in immediate danger. I'm alerting the manager urgently."),
-    "refund": (r"reembolso|devolu|dinero|rembours|erstattung|退款|退钱|refund|money back|reimburse|compensat|credit|discount|charge.*back|pay.*back", "I've referred your request to the manager for review. Only the manager can approve a refund."),
-    "noise": (r"ruido|ruidos|bruit|lärm|吵|noise|noisy|loud|music|party|sleep|shouting|banging|screaming", "I'm sorry for the disturbance. We'll check the source and ask for quiet."),
-    "late_arrival": (r"tarde|retard|später|晚到|late arrival|running late|arriv.*(late|midnight|after|delay)|late check.?in|delayed|check in late", "Thanks for letting us know about your late arrival. Please keep reception updated on your ETA."),
-    "early_checkin": (r"temprano|提前|early|before check.?in", "Early check-in depends on room readiness. Reception can check availability when you arrive."),
+    "safety": (r"humo|fuego|peligro|chispa|rauch|feuer|fumée|incendie|电火|冒烟|危险|flicker|danger|unsafe|hurt|injur|spark|smoke|burning|fire\b|gas|shock|slip|bleed|threat|emergency|exposed wire|break.in|won.t lock", "Please move away from the hazard and contact emergency services if in immediate danger. I'm alerting the manager urgently."),
+    "refund": (r"reembolso|devolu|dinero|rembours|erstattung|退款|退钱|free of charge|amount.*returned|should have to pay|waive.*charge|refund|money back|reimburse|compensat|credit|discount|charge.*back|pay.*back", "I've referred your request to the manager for review. Only the manager can approve a refund."),
+    "noise": (r"ruido|ruidos|bruit|lärm|吵|keep it down|noise|noisy|loud|music|party|sleep|shouting|banging|screaming", "I'm sorry for the disturbance. We'll check the source and ask for quiet."),
+    "late_arrival": (r"tarde|retard|später|晚到|stuck.*motorway|later than|late arrival|running late|arriv.*(late|midnight|after|delay)|late check.?in|delayed|check in late", "Thanks for letting us know about your late arrival. Please keep reception updated on your ETA."),
+    "early_checkin": (r"sooner than|temprano|提前|early|before check.?in", "Early check-in depends on room readiness. Reception can check availability when you arrive."),
     "lost_property": (r"perdí|olvid|dejé|oublié|verloren|遗失|丢了|lost|left (my|a|an|our|something)|forgot|missing|find my|found a", "Please share a description and where you last saw the item so we can check lost property."),
-    "room_problem": (r"ducha|no funciona|arregl|rota|roto|agua|climatisa|marche pas|panne|kaputt|funktioniert|坏了|空调|漏水|broken|not work|doesn.t|won.t|isn.t working|leak|drip|clog|blocked|no hot|no water|no power|cold water|air.?con|\bac\b|toilet|shower|fault|repair|fix|spark|flood|stuck", "I'm sorry for the trouble. I'll request a maintenance check."),
-    "question": (r"breakfast(?! area| room| table)|wifi|wi-fi|parking|check.?out time|what time|where is|how much", "Reception can confirm the latest details for you. I'll ask the team to follow up.")
+    "room_problem": (r"ducha|no funciona|arregl|rota|roto|agua|climatisa|marche pas|panne|kaputt|funktioniert|坏了|空调|漏水|blows warm|warm air|broken|not work|doesn.t|won.t|isn.t working|leak|drip|clog|blocked|no hot|no water|no power|cold water|air.?con|\bac\b|toilet|shower|fault|repair|fix|spark|flood|stuck", "I'm sorry for the trouble. I'll request a maintenance check."),
+    "question": (r"chemist|pharmacy|breakfast(?! area| room| table)|wifi|wi-fi|parking|check.?out time|what time|where is|how much", "Reception can confirm the latest details for you. I'll ask the team to follow up.")
 }
 
 
 def answer(text, topics=None):
-    topics = topics or [k for k, (pattern, _) in RULES.items() if re.search(pattern, text.lower())] or ["question"]
+    if not topics:
+        normalized = text.lower().replace("’", "'")
+        normalized = re.sub(r"refund from (my|the) (last|previous|other) hotel", "", normalized)
+        topics = [k for k, (pattern, _) in RULES.items() if re.search(pattern, normalized)] or ["question"]
     return dict(topics=topics, escalate=bool({"refund", "safety"}.intersection(topics)),
                 text=" ".join(RULES[k][1] for k in topics))
 
@@ -105,12 +108,44 @@ def incident(h):
     blocked = set()
     for notice in h.notices:
         text = notice["text"].lower()
+        fire = re.search(r"fire door on floor (\d+)", text)
+        if fire and "nobody can stay above" in text:
+            limit = int(fire.group(1))
+            blocked.update(n for n in h.rooms if n // 100 > limit)
         if "empty and clean" in text:
             deadline = re.search(r"\d{1,2}:\d{2}", text)
             if deadline and minutes(h.clock) >= minutes(deadline.group()) + 60:
                 continue
             blocked.update(map(int, re.findall(r"\b[1-4]0[1-5]\b", text)))
     return blocked, {h.rooms[n]["occupied_by"] for n in blocked if h.rooms[n]["occupied_by"]}
+
+
+def accessibility_move(h, blocked):
+    """Free one accessible single when an upgrade would displace a larger party."""
+    upcoming = [row for b, row in h.bookings.items()
+                if row.get("status") == "expected" and b not in h.closed
+                and minutes(row.get("arrival_time")) >= minutes(h.clock)]
+    needs = [row for row in upcoming if requirements(row) == (1, {1})]
+    if not needs or min(minutes(row["arrival_time"]) for row in needs) > minutes(h.clock) + 65:
+        return set()
+    vacant = [n for n, r in h.rooms.items() if n not in blocked and not r["occupied_by"]]
+    if any(n // 100 == 1 and h.rooms[n]["type"] == "single" for n in vacant):
+        return set()
+    larger = sum(h.rooms[n]["type"] != "single" for n in vacant)
+    if sum(requirements(row)[0] > 1 for row in upcoming) < larger:
+        return set()
+    available = [n for n in vacant if n >= 200 and h.rooms[n]["type"] == "single"
+                 and h.rooms[n]["clean"] and not h.rooms[n]["cleaner_inside"]]
+    if not available:
+        return set()
+    for n, room in h.rooms.items():
+        b = room["occupied_by"]
+        if n < 200 and room["type"] == "single" and b in h.bookings:
+            size, floors = requirements(h.bookings[b])
+            if size == 1 and any(dest // 100 in floors for dest in available):
+                blocked.update(set(vacant) - set(available))
+                return {b}
+    return set()
 
 
 def act(h):
@@ -173,6 +208,8 @@ def act(h):
                     print("Recovered", row, flush=True)
                     h.bookings[b] = {**row, **h.bookings.get(b, {})}
         h.last_report = hour
+    if not move and not h.waiting:
+        move = accessibility_move(h, blocked)
     pending = [b for b in list(move) + list(h.waiting) if "room_type" in h.bookings.get(b, {}) and b not in h.closed]
     for b, n in plan(h, pending, blocked).items():
         if h.api("assign", booking_id=b, room=h.rooms[n]["room"]) is not None:
