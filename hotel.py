@@ -19,6 +19,8 @@ class Hotel:
         self.next_call = 0
         self.clock = None
         self.cursor = 0
+        self.seen = set()
+        self.versions = {}
         self.bookings = {}
         self.waiting = {}
         self.messages = {}
@@ -51,6 +53,8 @@ class Hotel:
             print(self.clock, path, body, r.status_code, data, flush=True)
         if not body:
             r.raise_for_status()
+        if path == "reply" and r.status_code == 409 and "already" in data.get("error", ""):
+            return {"ok": True}
         return data if r.ok and not data.get("error") else None
 
     def event(self, event):
@@ -60,7 +64,11 @@ class Hotel:
         if kind in ("booking.created", "booking.changed"):
             row = d.get("booking", d)
             b = row.get("booking_id", b)
-            self.bookings.setdefault(b, {}).update(row.get("changes", row))
+            for field, value in row.get("changes", row).items():
+                version = (event["occurred_at"], kind == "booking.changed")
+                if version >= self.versions.get((b, field), ("", False)):
+                    self.bookings.setdefault(b, {})[field] = value
+                    self.versions[b, field] = version
         elif kind == "guest.arrived":
             self.waiting[b] = event["occurred_at"]
         elif kind in ("booking.cancelled", "guest.checked_out", "guest.left"):
@@ -78,7 +86,10 @@ class Hotel:
         while True:
             data = self.api(f"events?after={self.cursor}")
             for event in data["events"]:
-                self.event(event)
+                eid = event["event_id"]
+                if eid not in self.seen:
+                    self.event(event)
+                    self.seen.add(eid)
             if self.cursor == data["next"] or len(data["events"]) < 50:
                 self.cursor = data["next"]
                 break

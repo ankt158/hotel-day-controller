@@ -77,6 +77,25 @@ class Simulation(unittest.TestCase):
         self.assertTrue(reply["escalate"])
         self.assertNotIn("approved", reply["text"])
 
+    def test_late_creation_does_not_overwrite_change(self):
+        self.h.event(dict(type="booking.changed", occurred_at="11:45",
+                          data=dict(booking_id="x", step_free=True)))
+        self.h.event(dict(type="booking.created", occurred_at="11:00",
+                          data=dict(booking_id="x", step_free=False, room_type="single")))
+        self.assertTrue(self.h.bookings["x"]["step_free"])
+        self.assertEqual(self.h.bookings["x"]["room_type"], "single")
+
+    def test_inspection(self):
+        self.h.notices = [{"text": "Keep rooms 103 and 203 empty and clean at 13:00 for one hour."}]
+        self.h.rooms[103]["occupied_by"] = "a"
+        self.h.rooms[303] = room(303)
+        self.h.bookings["a"] = booking()
+        act(self.h)
+        self.assertEqual(self.calls, [("assign", {"booking_id": "a", "room": 303})])
+
+    def test_location_not_question(self):
+        self.assertEqual(answer("I left my bag in the breakfast area")["topics"], ["lost_property"])
+
     def test_safety(self):
         self.assertTrue(answer("There are sparks from the socket")["escalate"])
         self.assertFalse(answer("Loud music next door")["escalate"])

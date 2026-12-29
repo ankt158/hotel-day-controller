@@ -31,7 +31,7 @@ def requirements(row):
         floors = {1}
     elif re.search(r"heights|low floor|lower floor|above (the )?(2|second)|higher than (the )?(2|second)", c):
         floors = {1, 2}
-    elif re.search(r"high floor|higher floor|upper floor|up high", c):
+    elif re.search(r"floor 3 or higher|third floor or higher|street noise|high floor|higher floor|upper floor|up high", c):
         floors = {3, 4}
     else:
         for i, label in enumerate(["first|1st", "second|2nd", "third|3rd", "fourth|4th|top"], 1):
@@ -91,7 +91,7 @@ RULES = {
     "early_checkin": (r"temprano|提前|early|before check.?in", "Early check-in depends on room readiness. Reception can check availability when you arrive."),
     "lost_property": (r"perdí|olvid|dejé|oublié|verloren|遗失|丢了|lost|left (my|a|an|our|something)|forgot|missing|find my|found a", "Please share a description and where you last saw the item so we can check lost property."),
     "room_problem": (r"ducha|no funciona|arregl|rota|roto|agua|climatisa|marche pas|panne|kaputt|funktioniert|坏了|空调|漏水|broken|not work|doesn.t|won.t|isn.t working|leak|drip|clog|blocked|no hot|no water|no power|cold water|air.?con|\bac\b|toilet|shower|fault|repair|fix|spark|flood|stuck", "I'm sorry for the trouble. I'll request a maintenance check."),
-    "question": (r"breakfast|wifi|wi-fi|parking|check.?out time|what time|where is|how much", "Reception can confirm the latest details for you. I'll ask the team to follow up.")
+    "question": (r"breakfast(?! area| room| table)|wifi|wi-fi|parking|check.?out time|what time|where is|how much", "Reception can confirm the latest details for you. I'll ask the team to follow up.")
 }
 
 
@@ -102,13 +102,23 @@ def answer(text, topics=None):
 
 
 def incident(h):
-    return set(), set()
+    blocked = set()
+    for notice in h.notices:
+        text = notice["text"].lower()
+        if "empty and clean" in text:
+            deadline = re.search(r"\d{1,2}:\d{2}", text)
+            if deadline and minutes(h.clock) >= minutes(deadline.group()) + 60:
+                continue
+            blocked.update(map(int, re.findall(r"\b[1-4]0[1-5]\b", text)))
+    return blocked, {h.rooms[n]["occupied_by"] for n in blocked if h.rooms[n]["occupied_by"]}
 
 
 def act(h):
     occupied = {r["occupied_by"]: n for n, r in h.rooms.items() if r["occupied_by"]}
     for b in occupied:
-        h.waiting.pop(b, None)
+        if b in h.waiting:
+            print(h.clock, "Confirmed occupied", b, occupied[b], flush=True)
+            h.waiting.pop(b, None)
     # Optional short review window. Always fall back to a local decision.
     review = {}
     if os.getenv("HOTEL_REVIEW"):
@@ -118,7 +128,12 @@ def act(h):
             pass
     if not hasattr(h, "seen_at"):
         h.seen_at = {}
+    if not hasattr(h, "answered"):
+        h.answered = set()
     for mid, d in list(h.messages.items()):
+        if mid in h.answered:
+            del h.messages[mid]
+            continue
         first = h.seen_at.setdefault(mid, minutes(h.clock))
         override = review.get(str(mid), {})
         delay = min(17, int(os.getenv("HOTEL_DELAY", "0")))
@@ -128,9 +143,11 @@ def act(h):
         if override.get("text"):
             reply["text"] = override["text"]
         b = d["booking_id"]
-        if "room_problem" in reply["topics"]:
+        if "room_problem" in reply["topics"] or (
+                "safety" in reply["topics"] and re.search("socket|wire|outlet", d["text"].lower())):
             h.repairs.setdefault(b, occupied.get(b) or h.bookings.get(b, {}).get("room"))
         if h.api("reply", message_id=mid, **reply) is not None:
+            h.answered.add(mid)
             del h.messages[mid]
     if not h.busy:
         for b, n in list(h.repairs.items()):
@@ -140,7 +157,23 @@ def act(h):
                 del h.repairs[b]
                 break
     blocked, move = incident(h)
-    pending = [b for b in list(move) + list(h.waiting) if b in h.bookings and b not in h.closed]
+    if not hasattr(h, "last_report"):
+        h.last_report = minutes(h.clock) // 60
+    missing = [b for b in h.waiting if "room_type" not in h.bookings.get(b, {})]
+    hour = minutes(h.clock) // 60
+    if hour > h.last_report or (missing and minutes(h.clock) >= getattr(h, "refresh_after", 0)):
+        h.refresh_after = minutes(h.clock) + 6
+        report = h.api("bookings")
+        for page in range(1, report.get("pages", 1) + 1):
+            if page > 1:
+                report = h.api(f"bookings?page={page}")
+            for row in report["bookings"]:
+                b = row["booking_id"]
+                if b not in h.closed and ("booking_id" not in h.bookings.get(b, {})):
+                    print("Recovered", row, flush=True)
+                    h.bookings[b] = {**row, **h.bookings.get(b, {})}
+        h.last_report = hour
+    pending = [b for b in list(move) + list(h.waiting) if "room_type" in h.bookings.get(b, {}) and b not in h.closed]
     for b, n in plan(h, pending, blocked).items():
         if h.api("assign", booking_id=b, room=h.rooms[n]["room"]) is not None:
             h.waiting.pop(b, None)
